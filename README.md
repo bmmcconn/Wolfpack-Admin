@@ -308,6 +308,19 @@ use `--titles` when you need the data in a file.
 - `--csv` output begins with a UTF-8 byte-order mark, so Excel shows dashes and
   accented characters correctly. In Python, read it with `encoding="utf-8-sig"`.
 
+## External tools
+
+Related tools built by others. Each lives in its own repository and isn't held to
+this repo's conventions (one file, standard library only, no account).
+
+- **[Captioner](https://jbenhart44.github.io/captioner/)** (Jake Benhart): a Claude
+  Code skill that adds a short caption under each picture in a PowerPoint deck and
+  can draft screen-reader alt text, saving a new copy of the deck. Unlike the tools
+  above, it needs Claude Code and sends slide images to Anthropic for processing, so
+  read its "Where your data goes" notes before running it on decks with student work
+  or other restricted content. Review the wording it writes; it doesn't certify
+  accessibility conformance.
+
 ## License
 
 MIT — see [LICENSE](LICENSE). Questions or issues: open an issue on this repo, or

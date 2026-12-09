@@ -3,6 +3,8 @@
 Small, self-contained command-line tools for working with NC State's public web
 services. **Unofficial** — not an NC State product or service. MIT-licensed.
 
+⚠️ vibe coded for your agentic use
+
 **Built for coding agents.** These tools are developed primarily for use by AI
 coding agents (Claude Code, Codex, and similar) — and work equally well run by a
 human at a terminal. Each is a single stdlib-only Python file with a documented,

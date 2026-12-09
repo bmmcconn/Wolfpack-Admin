@@ -1,0 +1,4 @@
+name,employee_id,home_dept,salary_fy,benefits_fy,rate,projects,as_of,note
+"Erlang,Agner Krarup",990000003,Example Dept,88000.00,6732.00,0.0765,300999 - Example Project,2026-12-01,low: likely Social Security and Medicare only
+"Kolmogorov,Andrey Nikolaevich",990000002,Example Dept,95000.00,30875.00,0.3250,300999 - Example Project,2026-12-01,
+"Markov,Andrey",990000001,Example Dept,111000.00,35520.00,0.3200,300999 - Example Project,2026-12-01,

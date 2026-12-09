@@ -3,7 +3,7 @@
 Small, self-contained command-line tools for working with NC State's public web
 services. **Unofficial** — not an NC State product or service. MIT-licensed.
 
-⚠️ vibe coded for your agentic use
+⚠️ Vibe coded for your agentic use
 
 **Built for coding agents.** These tools are developed primarily for use by AI
 coding agents (Claude Code, Codex, and similar) — and work equally well run by a
@@ -16,6 +16,7 @@ and no third-party dependencies.
 | [`class_search.py`](class_search.py) | What sections are offered this term, and how full are they *right now*? |
 | [`course_catalog.py`](course_catalog.py) | What does a course require, what does it cover, and when is it usually offered? |
 | [`postgrad_outcomes.py`](postgrad_outcomes.py) | Where do a program's graduates end up — salaries, employers, job titles? |
+| [`sdc/`](sdc/README.md) | The SDC maker: a College of Engineering Salary Distribution Change form, filled and ready to sign, from a short text file (see [below](#sdc-the-sdc-maker)) |
 
 ## Requirements & getting started
 
@@ -309,6 +310,18 @@ use `--titles` when you need the data in a file.
   stops and names the programs it didn't try.
 - `--csv` output begins with a UTF-8 byte-order mark, so Excel shows dashes and
   accented characters correctly. In Python, read it with `encoding="utf-8-sig"`.
+
+## sdc/: the SDC maker
+
+For College of Engineering departments that file the Office of Research Administration's **Salary Distribution
+Change (SDC)** form. Give it a person's salary, the amount to move onto a project over a window of whole months, and
+their current funding lines; it works out the whole-dollar monthly split and fills the start and return-to-base forms
+into one PDF, ready to sign. It also makes permanent moves, by amount or percent. A companion reads WRS P3 payroll
+reports to estimate each person's benefits rate.
+
+Unlike the tools above, it lives in its own folder, works on your own files rather than public web pages, and needs
+**Windows with Microsoft Word** (for the PDF) and **Python 3.11 or newer**. Its inputs and outputs hold salaries and
+employee IDs: keep them outside your clone. Everything else is in [`sdc/README.md`](sdc/README.md).
 
 ## External tools
 

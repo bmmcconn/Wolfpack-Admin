@@ -1,2 +1,15 @@
 __pycache__/
 *.pyc
+
+# sdc/, the SDC maker: a backstop so your own data stays out of git. Inputs, PDFs, workbooks and rates files hold
+# names, employee IDs and salaries; keep them in a private folder outside this clone (see sdc/README.md).
+*.pdf
+*.docx
+*.xlsx
+sdc/form/
+sdc/*.csv
+sdc/*.toml
+!sdc/sdc_defaults.toml
+!sdc/example_sdc.toml
+!sdc/fringe_rates_example.csv
+!sdc/personnel_template.csv

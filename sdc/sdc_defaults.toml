@@ -1,0 +1,24 @@
+# Settings for build_sdc.py (the SDC maker) and build_fringe_rates.py (the fringe-rate builder).
+# Paths are relative to this file; "" means not set. An SDC input file can override the first four keys.
+
+dept_name = ""              # the Dept Name box: your department's name. The build FAILs while it's blank
+ouc = ""                    # the OUC box: your department's 6-digit OUC. The build FAILs while it's blank
+fte = 1.0                   # the FTE box
+benefits_rate = 0.3337      # the backup benefits rate (a fraction of salary), used for 3-account estimates when a
+                            # person's own rate isn't found, with a WARN
+
+# Each person's benefits rate: written by build_fringe_rates.py, read by build_sdc.py. The example below lets the
+# example SDC find Andrey Markov's rate. Before you build your own, point this at a private folder OUTSIDE this one:
+# the file holds names and pay, and the builder refuses to write it here. "" always uses the backup rate.
+fringe_rates = "fringe_rates_example.csv"
+
+# What build_fringe_rates.py reads.
+projects = ["200999", "300999"]         # the projects whose latest P3 it reads (these two are made up)
+p3_folder = ""                          # where you keep P3 exports, named <YYMMDD>_WRS_P3_<project>.xls;
+                                        # "" means you give the P3 files on the command line
+personnel = "personnel_template.csv"    # name (exactly as the P3 prints it) and employee_id; "" for no IDs
+
+# The Word renderer and the NC State logo. "" uses word_render.ps1 beside build_sdc.py, and downloads the official
+# logo (with ORA's form) into form/ on first run, checked against the SHA-256 pinned in build_sdc.py.
+renderer = ""
+logo = ""

@@ -12,6 +12,27 @@ Dates below are when a change was published to this repo.
 
 ---
 
+## 2026-12-09
+
+### Added
+
+- **`sdc/`, the SDC maker.** `build_sdc.py` fills the College of Engineering's
+  Salary Distribution Change form (start and return-to-base) from a short TOML
+  file and has Word render it to a PDF; it also makes permanent (one-way) moves,
+  by annual amount or by percent of salary. `--tables` adds a month-by-month
+  workbook for checking it before you sign. `build_fringe_rates.py` works out each
+  person's benefits rate from WRS P3 payroll reports. Made-up examples, settings
+  and a personnel template are included; ORA's blank form and the NC State logo
+  download on first run and are checked against pinned SHA-256 fingerprints.
+  Needs Windows with Word and Python 3.11 or newer. See
+  [sdc/README.md](sdc/README.md).
+- **`.gitignore` backstop for `sdc/`:** PDFs, Word and Excel files, the
+  downloaded `sdc/form/` folder, and any `.csv` or `.toml` in `sdc/` other than
+  the examples stay out of git, so your own salary data isn't committed by
+  accident.
+
+---
+
 ## 2026-11-20
 
 ### Fixed

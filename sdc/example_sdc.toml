@@ -1,0 +1,18 @@
+# A made-up example: Andrey Markov (a fake person, fake ID and fake salary) moves 22,220 in salary onto a 3-account
+# from January to May, from his 2-account. 200999 and 300999 are made-up projects.
+# Run it:  python build_sdc.py example_sdc.toml --out <a folder outside this one>
+
+last_name   = "Markov"
+first_name  = "Andrey"
+employee_id = "990000001"           # in quotes (keeps leading zeros)
+job_title   = "Mathematician"       # optional
+salary      = 111000                # annual base, whole dollars
+amount      = 22220                 # the TOTAL on the target over the window (not the extra moved)
+amount_basis = "salary"             # "salary" or "total"; required for a 3-account target
+start = "2027-01"                   # first month (effective the 1st)
+end   = "2027-05"                   # last month (back to base on the 1st of the next)
+comments = "Temporary move; returns to base 06/01/2027"
+
+current   = [ { project = "200999", amount = 111000 } ]
+target    = { project = "300999", phase = "00001" }
+absorbing = { project = "200999" }

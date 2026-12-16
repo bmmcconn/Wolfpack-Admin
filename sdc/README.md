@@ -5,7 +5,9 @@ Research Administration's Word form) from one small text file. You give it a per
 you want on a target project over a window of whole months, and their current funding lines. It works out the
 whole-dollar monthly split, fills the start form and the return-to-base form, and has Word render them to one 2-page
 PDF, ready to sign. It also makes **permanent (one-way) moves**, by amount or by percent of salary: one form, no
-return. It makes the PDF and stops: nothing is emailed or submitted.
+return. When a change moves several lines at once, you can write the new lines out in full (`requested`), and a
+temporary move can return to a different set of lines (`return_requested`). It makes the PDF and stops: nothing is
+emailed or submitted.
 
 `build_fringe_rates.py` is its companion: it reads WRS P3 payroll reports and works out each person's benefits
 (fringe) rate, so the SDC maker can estimate what a move costs each account.
@@ -79,7 +81,7 @@ absorbing = { project = "200999" }  # optional when only one current line isn't 
 Optional keys: `benefits_rate` (a fraction, such as 0.31), `files` (`"merged"`, the default, or `"separate"` for two
 PDFs), `appointment` (`"9-month"` or `"12-month"`), `dept_name`, `ouc`, `fte` (these three override
 `sdc_defaults.toml`), `other_salary_expenses` and `work_against` (`"Y"` or `"N"`; blank if left out), `supplement`,
-`comments` (both forms) and `return_comments` (form 2 only); `permanent` and `percent` (below). An unknown key FAILs. A phase may be written `"00001"` or
+`comments` (both forms) and `return_comments` (form 2 only); `permanent`, `percent`, `requested` and `return_requested` (below). An unknown key FAILs. A phase may be written `"00001"` or
 `"-00001"`; the form prints `-00001`.
 
 ## The calculation
@@ -120,6 +122,52 @@ absorbing = { project = "200999" }
 With the rest of `example_sdc.toml` as it is (Markov's salary, 111,000), this puts 27,750 on 300999-00001 and 83,250
 on 200999, from 01/01/2027.
 
+## Setting every line at once (`requested`)
+
+When a change moves more than one line at once, one target and one absorbing line can't say it. Give `requested`, the
+new lines written like `current`, in place of `target`, `absorbing`, `amount`, `percent` and `amount_basis`:
+
+```toml
+permanent = true
+start     = "2027-01"
+current   = [ { project = "200999", amount = 111000 } ]
+requested = [ { project = "300999", phase = "00001", amount = 55500 },
+              { project = "300999", phase = "00002", amount = 55500 } ]
+```
+
+- Both sides must sum to the salary, in whole dollars. **Leave a line out of `requested` to take it to 0** (a line of
+  0 FAILs).
+- A line that goes up must be a 2-account or a lower-level 3-account (the target rule); a line that goes down or stays
+  may be any type.
+- It FAILs beside any of the five keys it replaces, or when `requested` is the same as `current`.
+- **Permanent** (with `permanent = true`, as above): one form, like any permanent move. The run prints the impact on
+  every line (per year and for the rest of the fiscal year) and both sides' shares.
+- **Temporary** (leave `permanent` out; give `start` and `end`): two forms, as for any temporary move. Form 1,
+  effective the 1st of `start`, puts the `requested` lines in place; form 2, effective the 1st after `end`, swaps the
+  sides exactly, so the current lines come back, a dropped line included. The temporary-move checks apply too.
+
+With Markov's salary (111,000), the example above puts 55,500 on each phase of 300999 and nothing on 200999, from
+01/01/2027.
+
+**Form 2 to other lines (`return_requested`).** On a temporary move with `requested`, give `return_requested`
+(written like `current`) and form 2 goes to those lines instead of restoring the current ones. Use it when a person
+moves from one funding mix to another in two steps, for example all on one line for part of the year and then all on
+another:
+
+```toml
+start     = "2027-01"
+end       = "2027-03"                 # form 2 effective 04/01/2027
+current   = [ { project = "200999", amount = 111000 } ]
+requested = [ { project = "300999", phase = "00001", amount = 111000 } ]
+return_requested = [ { project = "300999", phase = "00002", amount = 111000 } ]
+```
+
+- The same rules: it sums to the salary; a line left out goes to 0; a line that goes up from `requested` must be a
+  2-account or a lower-level 3-account. It FAILs on a permanent move, without `requested`, or when it's the same as
+  `requested`.
+- The run adds the impact for the start's fiscal year (the window, then form 2's lines to 30 June) and the per-year
+  change after the return against the current lines.
+
 ## Checking an SDC by month (`--tables`)
 
 Optional: add `--tables` to a run. It writes `<YYMMDD>_SDC_<FirstLast>-FY<yy-yy>_by_month.xlsx` next to the PDF and
@@ -137,6 +185,8 @@ column, and a **FY total** row at the bottom.
 **How the months are worked out:**
 - Months inside the SDC's window carry form 1's requested lines. Every other month carries the current lines, which
   form 2 restores exactly.
+- With `return_requested`, the months after `end` carry form 2's lines instead. Months before `start` still assume
+  the current lines; if one was charged differently, correct it by hand.
 - Each month is the line's annual amount / 12, rounded to the cent, so a year's total can differ from the form's
   annual figure by a few cents.
 - The month figures are values; the FY total row is `=SUM` formulas, so Excel adds them up.
@@ -235,7 +285,10 @@ a target bigger than the window's salary, or an absorbing line that would go neg
 plain number (or isn't whole dollars on a line); a missing or malformed project number; a 3-account target without
 `amount_basis`, or a 2-account target with `"total"`; a target outside the two account types; no `end` on a move
 that isn't `permanent = true`, or a permanent move with an `end`, `return_comments` or both `amount` and `percent`; a
-`percent` that isn't above 0 and up to 100, or on a temporary move; an unknown key; more than 6 lines a side; a blank Dept Name or OUC; a form that no
+`percent` that isn't above 0 and up to 100, or on a temporary move; `requested` beside a key it replaces, the same as
+`current`, not summing to the salary, or raising a line outside the two account types; `return_requested` on a
+permanent move, without `requested`, the same as `requested`, not summing to the salary, or raising a line outside
+the two account types; an unknown key; more than 6 lines a side; a blank Dept Name or OUC; a form that no
 longer matches its fingerprint or its box labels; a logo that isn't the official one; a download that fails or doesn't
 match; no renderer where the settings say; a render that isn't one page a form; a signed PDF of the same name (unless
 `--force`); a PDF (or, with `--tables`, a workbook) of the same name that's open in another program or read-only.

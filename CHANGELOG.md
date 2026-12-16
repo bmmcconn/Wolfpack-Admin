@@ -12,6 +12,19 @@ Dates below are when a change was published to this repo.
 
 ---
 
+## 2026-12-16
+
+### Added
+
+- **`sdc/`: setting every line at once (`requested`).** For a change that moves
+  more than one line, write the new lines out in full in place of a target and
+  an absorbing line, on a permanent or a temporary move. A temporary move can
+  also send its return form to a different set of lines (`return_requested`),
+  for a move from one funding mix to another in two steps. SDCs written the old
+  way come out the same. See [sdc/README.md](sdc/README.md).
+
+---
+
 ## 2026-12-09
 
 ### Added

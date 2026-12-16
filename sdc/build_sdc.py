@@ -4,8 +4,10 @@
 Give it a person's annual base salary, the amount to carry on a target project over a window of whole months,
 and their current funding lines. It works out the whole-dollar monthly split, fills the start form and the
 return-to-base form on ORA's Word form, and has Word render them to one 2-page PDF (or two PDFs). A permanent
-(one-way) move (permanent = true, no end) takes the target's new annual amount and fills one form, a 1-page PDF.
-The PDF is ready to sign. Nothing is emailed or submitted.
+(one-way) move (permanent = true, no end) takes the target's new annual amount, or the new lines in full
+(requested), and fills one form, a 1-page PDF. A temporary move may also give the new lines in full (requested):
+form 1 puts them in place, form 2 restores the current lines. The PDF is ready to sign. Nothing is emailed or
+submitted.
 
 The blank form and NC State's logo are pinned by SHA-256 below. When either isn't in form/ beside this file, the
 first run downloads it from its official source and checks the hash before saving it; every run checks it again.
@@ -70,8 +72,13 @@ END_MISSING_MSG = ('end is missing: give the last month of the window, e.g. end 
 INPUT_KEYS = {
     "last_name", "first_name", "employee_id", "job_title", "salary", "amount", "amount_basis", "benefits_rate",
     "start", "end", "permanent", "percent", "files", "appointment", "dept_name", "ouc", "fte", "other_salary_expenses",
-    "work_against", "supplement", "comments", "return_comments", "current", "target", "absorbing",
+    "work_against", "supplement", "comments", "return_comments", "current", "target", "absorbing", "requested",
+    "return_requested",
 }
+LINES_CONFLICT = ("amount", "percent", "amount_basis", "target", "absorbing")   # replaced by requested (lines in full)
+PERM_9MONTH = ("9-month appointment, and the move is permanent, so it covers June, July and August every year: base "
+               "pay in these months is deferred academic-year pay, and summer work is normally paid as summer salary "
+               "(how payroll charges a summer month for 9-month faculty isn't confirmed)")
 FRINGE_BUILDER_KEYS = {"projects", "p3_folder", "personnel"}   # read by build_fringe_rates.py, not here
 DEFAULT_KEYS = {"dept_name", "ouc", "fte", "benefits_rate", "fringe_rates", "renderer", "logo"} | FRINGE_BUILDER_KEYS
 PATH_KEYS = ("fringe_rates", "renderer", "logo")      # relative to the settings file; "" means not set
@@ -314,8 +321,193 @@ def lookup_rate(first_name, last_name, path, employee_id=""):
 # The calculation
 # --------------------------------------------------------------------------------------------------------------
 
+def _lines(raw, name, S, errs):
+    """One side's funding lines ("current" or "requested") -> [{"key": (project, phase), "amount": int}]. Every
+    problem goes to errs; the lines must sum to the salary S."""
+    out = []
+    if not isinstance(raw, list) or not raw:
+        errs.append(f'{name}: list at least one funding line, e.g. {name} = [{{ project = "212345", '
+                    f'amount = 100000 }}]')
+        return out
+    seen = set()
+    for i, line in enumerate(raw, 1):
+        where = f"{name} line {i}"
+        if not isinstance(line, dict):
+            errs.append(f"{where}: give a table with project, phase and amount")
+            continue
+        extra = set(line) - LINE_KEYS
+        if extra:
+            errs.append(f"{where}: unknown key(s) {', '.join(sorted(extra))} (allowed: project, phase, amount)")
+        project = _project(line.get("project"), where, errs)
+        phase = _phase(line.get("phase"), where, errs)
+        amt = _dollars(line.get("amount"), f"{where} amount", errs)
+        if project is None or phase is None or amt is None:
+            continue
+        key = (project, phase)
+        if key in seen:
+            errs.append(f"{where}: {label(key)} is listed twice")
+        seen.add(key)
+        out.append({"key": key, "amount": amt})
+    if len(raw) > MAX_LINES:
+        errs.append(f"{name}: {len(raw)} lines; the form has room for {MAX_LINES}")
+    if S is not None and len(out) == len(raw) and sum(c["amount"] for c in out) != S:
+        errs.append(f"the {name} lines sum to {sum(c['amount'] for c in out):,}, not the annual base salary {S:,}")
+    return out
+
+
+def _benefits_rate(benefits_rate, default_rate, errs):
+    """(rate as a Decimal, True when it's the default): the given rate, else default_rate, else sdc_defaults.toml."""
+    rate_default = benefits_rate is None
+    if rate_default:
+        rate = default_rate if default_rate is not None else load_defaults().get("benefits_rate")
+    else:
+        rate = benefits_rate
+    if not _plain_number(rate) or not 0 <= rate < 1:
+        errs.append(f"benefits_rate: {rate!r} should be a fraction such as 0.3337")
+        rate = Decimal(0)
+    return Decimal(str(rate)), rate_default
+
+
+def _impact_rows(order, cur_amt, req_amt, months, rate):
+    """Each line's change in salary over `months` (requested minus current), with benefits on 3-accounts."""
+    rows = []
+    for key in order:
+        d_salary = Decimal(req_amt.get(key, 0) - cur_amt.get(key, 0)) * months / 12
+        typ = account_type(key[0])
+        benefits = estimate_fringe(d_salary, rate)[0] if typ == "3" else None
+        rows.append({"key": key, "type": typ, "salary": d_salary, "benefits": benefits,
+                     "total": d_salary + (benefits or 0)})
+    return rows
+
+
+def _window_warns(s_ym, e_ym, r_ym, appointment, warns):
+    """A temporary move's WARNs: the window crosses 30 June, or a 9-month appointment's summer months."""
+    if fy_end(r_ym) != fy_end(s_ym):
+        warns.append(f"the SDC spans the fiscal year end (30 June): it starts in FY {fy_label(s_ym)} and returns on "
+                     f"{first_of(r_ym)}. A raise effective 1 July would make the return form's restored dollar "
+                     f"figures wrong")
+    if appointment == "9-month":
+        summer = [month_name(from_index(i)) for i in range(month_index(s_ym), month_index(e_ym) + 1)
+                  if from_index(i)[1] in (6, 7, 8)]
+        if summer:
+            warns.append(f"9-month appointment, and the window includes {', '.join(summer)}: base pay in these "
+                         f"months is deferred academic-year pay, and summer work is normally paid as summer "
+                         f"salary (how payroll charges a summer month for 9-month faculty isn't confirmed)")
+
+
+def _impact_segments(order, cur_amt, segments, rate):
+    """Each line's change in salary against the current lines, summed over segments [(lines {key: amount}, months),
+    ...], with benefits on 3-accounts (on the summed salary)."""
+    rows = []
+    for key in order:
+        d_salary = sum((Decimal(amt.get(key, 0) - cur_amt.get(key, 0)) * months / 12 for amt, months in segments),
+                       Decimal(0))
+        typ = account_type(key[0])
+        benefits = estimate_fringe(d_salary, rate)[0] if typ == "3" else None
+        rows.append({"key": key, "type": typ, "salary": d_salary, "benefits": benefits,
+                     "total": d_salary + (benefits or 0)})
+    return rows
+
+
+def _make_from_lines(salary, start, end, current, requested, permanent, benefits_rate, appointment, default_rate,
+                     conflicts, return_requested=None):
+    """A move whose new lines are given in full (requested), for a change no single target and absorbing line can
+    describe, e.g. 80/10/10 to 50/50 with one line dropped (added 15 Dec 2026). Both sides must sum to the salary;
+    a line left out of requested goes to 0. A line that goes up must be a 2-account or a lower-level 3-account (the
+    target rule); a line that goes down or stays may be any type. A permanent move has one form. A temporary move
+    (added 16 Dec 2026) has two: the new lines from the 1st of start, and the return to the current lines, exactly,
+    on the 1st after end. return_requested (temporary only) gives form 2 other lines to go to instead of the current
+    ones, with the same rules (a line that goes up from requested must be a 2- or lower-level 3-account)."""
+    errs, warns = [], []
+    if return_requested is not None and permanent:
+        errs.append("return_requested: a permanent move has no return form; leave it out, or make the move "
+                    "temporary (give end)")
+    if conflicts:
+        errs.append(f"requested gives the new lines in full: leave out {', '.join(conflicts)}")
+    S = _dollars(salary, "salary", errs)
+    s_ym = _month(start, "start", errs)
+    if permanent:
+        if end not in (None, ""):
+            errs.append("a permanent move has no end month: leave end out, or set permanent = false for a "
+                        "temporary move")
+        e_ym = None
+    elif end is None or end == "":
+        errs.append(END_MISSING_MSG)
+        e_ym = None
+    else:
+        e_ym = _month(end, "end", errs)
+    if s_ym and e_ym and month_index(s_ym) > month_index(e_ym):
+        errs.append(f"start ({month_name(s_ym)}) is after end ({month_name(e_ym)})")
+    cur = _lines(current, "current", S, errs)
+    req = _lines(requested, "requested", S, errs)
+    cur_amt = {c["key"]: c["amount"] for c in cur}
+    req_amt = {c["key"]: c["amount"] for c in req}
+    if cur and req and cur_amt == req_amt:
+        errs.append("requested: the same lines and amounts as current; there is nothing to change")
+    for c in req:
+        if c["amount"] > cur_amt.get(c["key"], 0) and account_type(c["key"][0]) == "other":
+            errs.append(f"requested {label(c['key'])}: it goes up, and only 2-accounts (200000 to 249999) and "
+                        f"lower-level 3-accounts (300000 to 349999) can take more salary; other account types are "
+                        f"out of scope in v1")
+    ret = None
+    if return_requested is not None and not permanent:
+        ret = _lines(return_requested, "return_requested", S, errs)
+        ret_amt = {c["key"]: c["amount"] for c in ret}
+        if ret and req and ret_amt == req_amt:
+            errs.append("return_requested: the same lines and amounts as requested; form 2 would change nothing")
+        for c in ret:
+            if c["amount"] > req_amt.get(c["key"], 0) and account_type(c["key"][0]) == "other":
+                errs.append(f"return_requested {label(c['key'])}: it goes up, and only 2-accounts (200000 to "
+                            f"249999) and lower-level 3-accounts (300000 to 349999) can take more salary; other "
+                            f"account types are out of scope in v1")
+    rate, rate_default = _benefits_rate(benefits_rate, default_rate, errs)
+    if appointment not in (None, "", "9-month", "12-month"):
+        errs.append(f'appointment: {appointment!r} should be "9-month" or "12-month"')
+    if errs:
+        raise SDCError(errs)
+
+    order = [c["key"] for c in req] + [k for k in cur_amt if k not in req_amt]
+    if ret:
+        order += [c["key"] for c in ret if c["key"] not in order]
+    fy_months = month_index((fy_end(s_ym), 6)) - month_index(s_ym) + 1      # start to 30 June
+    forms = [{"effective": first_of(s_ym), "current": cur, "requested": req}]
+    if permanent:
+        n, r_ym = 12, None
+    else:                       # the return form: the 1st after end; the sides swapped exactly unless ret is given
+        n = month_index(e_ym) - month_index(s_ym) + 1
+        r_ym = from_index(month_index(e_ym) + 1)
+        forms.append({"effective": first_of(r_ym), "current": req,
+                      "requested": [dict(c) for c in (ret or cur)]})
+    impact_fy = None
+    if permanent:
+        impact_fy = _impact_rows(order, cur_amt, req_amt, fy_months, rate)
+    elif ret:                   # start's fiscal year: the window's months in it, then the return lines to 30 June
+        in_fy = min(n, fy_months)
+        impact_fy = _impact_segments(order, cur_amt, [(req_amt, in_fy), (ret_amt, fy_months - in_fy)], rate)
+    plan = {
+        "salary": S, "amount": None, "basis": None, "rate": rate, "rate_default": rate_default, "n": n,
+        "permanent": bool(permanent), "lines_given": True, "fy_months": fy_months, "percent": None,
+        "start": s_ym, "end": e_ym, "return": r_ym, "target": None, "target_type": None, "absorbing": None,
+        "forms": forms, "return_lines": ret,
+        "impact": _impact_rows(order, cur_amt, req_amt, n, rate),
+        "impact_fy": impact_fy,
+        "impact_after": _impact_rows(order, cur_amt, ret_amt, 12, rate) if ret else None,
+        "warnings": warns,
+    }
+    if rate_default and any(r["type"] == "3" for r in plan["impact"]):
+        warns.append(f"benefits on the 3-account line(s) use the default rate ({rate * 100:.2f}%); give "
+                     f"benefits_rate for this person's own rate")
+    if permanent:
+        if appointment == "9-month":
+            warns.append(PERM_9MONTH)
+    else:
+        _window_warns(s_ym, e_ym, r_ym, appointment, warns)
+    return plan
+
+
 def make_sdc(salary, amount, start, end, current, target, absorbing=None, amount_basis=None, benefits_rate=None,
-             appointment=None, default_rate=None, permanent=False, percent=None):
+             appointment=None, default_rate=None, permanent=False, percent=None, requested=None,
+             return_requested=None):
     """Work out the split and the forms: a temporary move has two (the start and the return to base), a
     permanent one has one.
 
@@ -333,9 +525,20 @@ def make_sdc(salary, amount, start, end, current, target, absorbing=None, amount
                    target is salary only
     benefits_rate  a fraction (0.31); None uses default_rate (sdc_defaults.toml when that is None too)
     appointment    "9-month" turns on the summer-month warning
+    requested      in place of amount/percent, target, absorbing and amount_basis: the new lines in full, like
+                   current (see _make_from_lines); permanent (one form) or temporary (two forms, the second
+                   restoring current)
+    return_requested  temporary with requested only: the lines form 2 goes to, in place of current
 
     Returns a plan dict (forms, monthly, impact rows, warnings). Raises SDCError listing every problem.
     """
+    if requested is not None:
+        given = dict(amount=amount, percent=percent, amount_basis=amount_basis, target=target, absorbing=absorbing)
+        return _make_from_lines(salary, start, end, current, requested, permanent, benefits_rate, appointment,
+                                default_rate, [k for k in LINES_CONFLICT if given[k] is not None],
+                                return_requested)
+    if return_requested is not None:
+        raise SDCError(["return_requested: only with requested (the new lines in full) on a temporary move"])
     errs, warns = [], []
     S = _dollars(salary, "salary", errs)
     pct = None
@@ -368,35 +571,7 @@ def make_sdc(salary, amount, start, end, current, target, absorbing=None, amount
     if s_ym and e_ym and month_index(s_ym) > month_index(e_ym):
         errs.append(f"start ({month_name(s_ym)}) is after end ({month_name(e_ym)})")
 
-    cur = []
-    if not isinstance(current, list) or not current:
-        errs.append("current: list at least one funding line, e.g. current = [{ project = \"212345\", "
-                    "amount = 100000 }]")
-    else:
-        seen = set()
-        for i, line in enumerate(current, 1):
-            where = f"current line {i}"
-            if not isinstance(line, dict):
-                errs.append(f"{where}: give a table with project, phase and amount")
-                continue
-            extra = set(line) - LINE_KEYS
-            if extra:
-                errs.append(f"{where}: unknown key(s) {', '.join(sorted(extra))} (allowed: project, phase, amount)")
-            project = _project(line.get("project"), where, errs)
-            phase = _phase(line.get("phase"), where, errs)
-            amt = _dollars(line.get("amount"), f"{where} amount", errs)
-            if project is None or phase is None or amt is None:
-                continue
-            key = (project, phase)
-            if key in seen:
-                errs.append(f"{where}: {label(key)} is listed twice")
-            seen.add(key)
-            cur.append({"key": key, "amount": amt})
-        if len(current) > MAX_LINES:
-            errs.append(f"current: {len(current)} lines; the form has room for {MAX_LINES}")
-        if S is not None and len(cur) == len(current) and sum(c["amount"] for c in cur) != S:
-            errs.append(f"the current lines sum to {sum(c['amount'] for c in cur):,}, not the annual base salary "
-                        f"{S:,}")
+    cur = _lines(current, "current", S, errs)
 
     tkey = _ref(target, "target", errs)
     ttype = account_type(tkey[0]) if tkey else None
@@ -417,15 +592,7 @@ def make_sdc(salary, amount, start, end, current, target, absorbing=None, amount
     if ttype == "2" and basis is None:
         basis = "salary"
 
-    rate_default = benefits_rate is None
-    if rate_default:
-        rate = default_rate if default_rate is not None else load_defaults().get("benefits_rate")
-    else:
-        rate = benefits_rate
-    if not _plain_number(rate) or not 0 <= rate < 1:
-        errs.append(f"benefits_rate: {rate!r} should be a fraction such as 0.3337")
-        rate = Decimal(0)
-    rate = Decimal(str(rate))
+    rate, rate_default = _benefits_rate(benefits_rate, default_rate, errs)
 
     akey = None
     if absorbing is None:
@@ -507,14 +674,7 @@ def make_sdc(salary, amount, start, end, current, target, absorbing=None, amount
     order = [c["key"] for c in req] + [k for k in cur_amt if k not in req_amt]
 
     def impact_rows(months):
-        rows = []
-        for key in order:
-            d_salary = Decimal(req_amt.get(key, 0) - cur_amt.get(key, 0)) * months / 12
-            typ = account_type(key[0])
-            benefits = estimate_fringe(d_salary, rate)[0] if typ == "3" else None
-            rows.append({"key": key, "type": typ, "salary": d_salary, "benefits": benefits,
-                         "total": d_salary + (benefits or 0)})
-        return rows
+        return _impact_rows(order, cur_amt, req_amt, months, rate)
     fy_months = month_index((fy_end(s_ym), 6)) - month_index(s_ym) + 1      # start to 30 June
     on_target = Decimal(target_annual) if permanent else Decimal(n * M)
     plan = {
@@ -546,22 +706,9 @@ def make_sdc(salary, amount, start, end, current, target, absorbing=None, amount
                          f"{' a year' if permanent else ''} ({money(plan['gap'], True)} from the {asked} asked)")
     if permanent:
         if appointment == "9-month":
-            warns.append("9-month appointment, and the move is permanent, so it covers June, July and August every "
-                         "year: base pay in these months is deferred academic-year pay, and summer work is normally "
-                         "paid as summer salary (how payroll charges a summer month for 9-month faculty isn't "
-                         "confirmed)")
+            warns.append(PERM_9MONTH)
         return plan
-    if fy_end(r_ym) != fy_end(s_ym):
-        warns.append(f"the SDC spans the fiscal year end (30 June): it starts in FY {fy_label(s_ym)} and returns on "
-                     f"{first_of(r_ym)}. A raise effective 1 July would make the return form's restored dollar "
-                     f"figures wrong")
-    if appointment == "9-month":
-        summer = [month_name(from_index(i)) for i in range(month_index(s_ym), month_index(e_ym) + 1)
-                  if from_index(i)[1] in (6, 7, 8)]
-        if summer:
-            warns.append(f"9-month appointment, and the window includes {', '.join(summer)}: base pay in these "
-                         f"months is deferred academic-year pay, and summer work is normally paid as summer "
-                         f"salary (how payroll charges a summer month for 9-month faculty isn't confirmed)")
+    _window_warns(s_ym, e_ym, r_ym, appointment, warns)
     return plan
 
 
@@ -686,7 +833,8 @@ def read_input(data, defaults, report):
             data.get("salary"), data.get("amount"), data.get("start"), data.get("end"),
             data.get("current"), data.get("target"), data.get("absorbing"), data.get("amount_basis"),
             rate, data.get("appointment"), default_rate=defaults.get("benefits_rate"), permanent=permanent,
-            percent=data.get("percent"))
+            percent=data.get("percent"), requested=data.get("requested"),
+            return_requested=data.get("return_requested"))
     except SDCError as e:
         for p in e.problems:
             if p not in report.fails:
@@ -1120,7 +1268,10 @@ def month_tables(plan, kind):
     form = plan["forms"][0]
     cur = {c["key"]: Decimal(c["amount"]) for c in form["current"]}
     req = {c["key"]: Decimal(c["amount"]) for c in form["requested"]}
+    ret = {c["key"]: Decimal(c["amount"]) for c in plan["return_lines"]} if plan.get("return_lines") else None
     accounts = list(cur) + [k for k in req if k not in cur]
+    if ret:
+        accounts += [k for k in ret if k not in accounts]
     lo = month_index(plan["start"])
     hi = month_index(plan["end"]) if plan["end"] else month_index((fy_end(plan["start"]), 6))
     last = plan["end"] or plan["start"]
@@ -1135,7 +1286,8 @@ def month_tables(plan, kind):
         rows = []
         for i in range(12):
             ym = from_index(month_index((e - 1, 7)) + i)
-            side = req if lo <= month_index(ym) <= hi else cur
+            i_ym = month_index(ym)
+            side = req if lo <= i_ym <= hi else (ret if ret and i_ym > hi else cur)
             vals = [month(k, side.get(k, Decimal(0))) for k in accounts]
             rows.append((ym, vals, sum(vals)))
         total = [sum(r[1][j] for r in rows) for j in range(len(accounts))]
@@ -1149,6 +1301,10 @@ def table_notes(plan, cfg, kind):
     if plan.get("permanent"):
         first = (f"The SDC: permanent, the requested lines from {month_name(s)} on (no return form). Earlier months "
                  f"assume the current lines held since 1 July (another SDC in the same year isn't shown).")
+    elif plan.get("return_lines"):
+        first = (f"The SDC: {month_name(s)} to {month_name(e)} on the requested lines; form 2's lines from "
+                 f"{first_of(r)}. Earlier months assume the current lines held since 1 July (another SDC in the "
+                 f"same year isn't shown).")
     else:
         first = (f"The SDC: {month_name(s)} to {month_name(e)} on the requested lines; back to the current lines on "
                  f"{first_of(r)}. Other months assume the current lines held all fiscal year (another SDC in the "
@@ -1486,21 +1642,10 @@ def _impact_lines(rows):
     return out
 
 
-def summary(cfg, plan):
-    S, n = plan["salary"], plan["n"]
-    s, e, r = plan["start"], plan["end"], plan["return"]
-    tk, ak = plan["target"], plan["absorbing"]
-    perm = plan.get("permanent")
-    when = (f"permanent from {first_of(s)} (one-way; no return form)" if perm else
-            f"{month_name(s)} to {month_name(e)} ({n} month{'s' if n != 1 else ''}), return to base {first_of(r)}")
-    lines = [
-        f"SDC for {cfg['first_name']} {cfg['last_name']}, FY {cfg['fy']}: {when}",
-        f"  Salary {S:,}. Target {label(tk)} ({TYPE_NAMES[plan['target_type']]}); absorbing line {label(ak)}.",
-    ]
-    yearly = " a year" if perm else ""
-    rate = f"{plan['rate'] * 100:.2f}%" + (" (default)" if plan["rate_default"] else "")
-    if any(r["type"] == "3" for r in plan["impact"]):
-        lines.append(f"  Benefits rate {rate}: {cfg.get('rate_source', '')}.")
+def _target_lines(plan, perm, yearly, rate):
+    """The summary's amount, monthly and on-target lines (a move with a target)."""
+    S, tk = plan["salary"], plan["target"]
+    lines = []
     if plan.get("percent") is not None:
         lines.append(f"  Percent {plan['percent'].normalize():f}% of the {S:,} salary: {money(plan['amount'])} a year "
                      f"in salary.")
@@ -1519,6 +1664,32 @@ def summary(cfg, plan):
     where = "a year" if perm else "in the window"
     lines.append(f"  On the target {where}: {money(plan['on_target'])} in salary{tail}; moved "
                  f"{money(plan['moved'])}; gap to target {money(plan['gap'], True)}.")
+    return lines
+
+
+def summary(cfg, plan):
+    S, n = plan["salary"], plan["n"]
+    s, e, r = plan["start"], plan["end"], plan["return"]
+    tk, ak = plan["target"], plan["absorbing"]
+    perm = plan.get("permanent")
+    if perm:
+        when = f"permanent from {first_of(s)} (one-way; no return form)"
+    else:
+        after = (f"form 2's lines from {first_of(r)}" if plan.get("return_lines") else
+                 f"return to base {first_of(r)}")
+        when = f"{month_name(s)} to {month_name(e)} ({n} month{'s' if n != 1 else ''}), {after}"
+    given = plan.get("lines_given")
+    lines = [
+        f"SDC for {cfg['first_name']} {cfg['last_name']}, FY {cfg['fy']}: {when}",
+        f"  Salary {S:,}. The new lines are given in full (requested): no single target or absorbing line." if given
+        else f"  Salary {S:,}. Target {label(tk)} ({TYPE_NAMES[plan['target_type']]}); absorbing line {label(ak)}.",
+    ]
+    yearly = " a year" if perm else ""
+    rate = f"{plan['rate'] * 100:.2f}%" + (" (default)" if plan["rate_default"] else "")
+    if any(r["type"] == "3" for r in plan["impact"]):
+        lines.append(f"  Benefits rate {rate}: {cfg.get('rate_source', '')}.")
+    if not given:                             # lines in full have no amount or target: the forms below say it all
+        lines += _target_lines(plan, perm, yearly, rate)
     if perm:
         lines.append(f"  Impact per year (estimates; benefits at {rate}):")
         lines += _impact_lines(plan["impact"])
@@ -1529,15 +1700,25 @@ def summary(cfg, plan):
     else:
         lines.append(f"  Impact over the window (estimates; benefits at {rate}):")
         lines += _impact_lines(plan["impact"])
+        if plan.get("return_lines"):
+            fm = plan["fy_months"]
+            lines.append(f"  Impact for FY {cfg['fy']}, {month_name(s)} to {month_name((fy_end(s), 6))} ({fm} months: "
+                         f"the window, then form 2's lines):")
+            lines += _impact_lines(plan["impact_fy"])
+            lines.append("  After the return, per year, against the current lines:")
+            lines += _impact_lines(plan["impact_after"])
     m = len(plan["forms"])
     for k, form in enumerate(plan["forms"], 1):
         side = lambda ls: "; ".join(f"{label(c['key'])} {c['amount']:,}" for c in ls)
         lines.append(f"  Form {k} of {m}, effective {form['effective']}: current {side(form['current'])} | requested "
                      f"{side(form['requested'])}")
-    if perm:
+    if perm or given:
         share = lambda ls: "; ".join(f"{label(c['key'])} {Decimal(c['amount']) * 100 / S:.2f}%" for c in ls)
+        rl = plan.get("return_lines")
+        back = ("" if perm else f" | from {first_of(r)} {share(rl)}" if rl
+                else f" | back to the current shares on {first_of(r)}")
         lines.append(f"  Shares of the salary: now {share(plan['forms'][0]['current'])} | from {first_of(s)} "
-                     f"{share(plan['forms'][0]['requested'])}")
+                     f"{share(plan['forms'][0]['requested'])}{back}")
     return lines
 
 

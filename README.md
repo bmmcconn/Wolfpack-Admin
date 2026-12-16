@@ -316,7 +316,8 @@ use `--titles` when you need the data in a file.
 For College of Engineering departments that file the Office of Research Administration's **Salary Distribution
 Change (SDC)** form. Give it a person's salary, the amount to move onto a project over a window of whole months, and
 their current funding lines; it works out the whole-dollar monthly split and fills the start and return-to-base forms
-into one PDF, ready to sign. It also makes permanent moves, by amount or percent. A companion reads WRS P3 payroll
+into one PDF, ready to sign. It also makes permanent moves, by amount or percent, and changes that set every line at
+once. A companion reads WRS P3 payroll
 reports to estimate each person's benefits rate.
 
 Unlike the tools above, it lives in its own folder, works on your own files rather than public web pages, and needs
